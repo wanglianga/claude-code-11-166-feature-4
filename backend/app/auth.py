@@ -29,6 +29,11 @@ def current_user(
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="账号不存在")
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="账号已停用（导师失格或企业联系人更换），不能登录办理；待办不会因此被标记完成",
+        )
     return user
 
 

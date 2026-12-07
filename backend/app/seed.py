@@ -9,11 +9,16 @@ from sqlalchemy.orm import Session
 from .database import Base, engine
 from .models import (
     ClassificationCandidate,
+    Company,
+    CompanyContact,
+    CounselorQualification,
     Course,
     Department,
     GradeFact,
+    InternshipApproval,
     Program,
     RequirementNode,
+    Setting,
     Substitution,
     User,
 )
@@ -166,3 +171,95 @@ def _seed(db: Session) -> None:
             reason="重修有效通过的实践课经批准计入基础课叶子",
         ),
     ])
+
+    _seed_internship(db, d1, prog, linxiao, wangmian)
+
+
+def _seed_internship(db: Session, d1: Department, prog: Program,
+                     linxiao: User, wangmian: User) -> None:
+    # --------------------------------------------------------------- settings
+    db.add_all([
+        Setting(key="sim_clock_minute", value="0"),
+        Setting(key="responsibility_mode", value="fixed"),
+        Setting(key="first_response_sla_minutes", value="90"),
+        Setting(key="pool_read_minutes", value="5"),
+        Setting(key="handle_minutes", value="10"),
+    ])
+
+    # --------------------------------------------------------------- counselors A / B
+    counselor_a = User(username="counselor_a", password="123456",
+                       display_name="安岚（辅导员A·固定导师）", role="counselor",
+                       department_id=d1.id, is_active=True)
+    counselor_b = User(username="counselor_b", password="123456",
+                       display_name="柏舟（辅导员B·值班合格）", role="counselor",
+                       department_id=d1.id, is_active=True)
+    db.add_all([counselor_a, counselor_b])
+    db.flush()
+    db.add_all([
+        CounselorQualification(counselor_id=counselor_a.id, is_qualified=True,
+                               qualified_from_minute=0, note="合格，可接实习干预案件"),
+        CounselorQualification(counselor_id=counselor_b.id, is_qualified=True,
+                               qualified_from_minute=0, note="合格，可接实习干预案件"),
+    ])
+
+    # --------------------------------------------------------------- extra intern students
+    extra = [
+        ("hanmei", "韩梅（实习学生3）"),
+        ("luoyan", "罗岩（实习学生4）"),
+        ("shenbo", "沈博（实习学生5）"),
+        ("tangyue", "唐月（实习学生6）"),
+    ]
+    students: list[User] = [linxiao, wangmian]
+    for username, display in extra:
+        u = User(username=username, password="123456", display_name=display,
+                 role="student", department_id=d1.id, program_id=prog.id, is_active=True)
+        db.add(u)
+        students.append(u)
+    db.flush()
+
+    # --------------------------------------------------------------- companies & contacts
+    comp1 = Company(code="FCOMP1", name="虚构数智科技有限公司", is_active=True)
+    comp2 = Company(code="FCOMP2", name="虚构人文创意实践基地", is_active=True)
+    db.add_all([comp1, comp2])
+    db.flush()
+
+    contact1 = CompanyContact(company_id=comp1.id, name="祁经理", phone="101-0001",
+                              is_active=True, created_day=0, note="企业在岗联系人")
+    contact2 = CompanyContact(company_id=comp2.id, name="童主管", phone="102-0002",
+                              is_active=True, created_day=0, note="企业在岗联系人")
+    db.add_all([contact1, contact2])
+    db.flush()
+
+    # Company-role logins, scoped to exactly one contact each.
+    db.add_all([
+        User(username="qicontact", password="123456", display_name="祁经理（企业联系人）",
+             role="company", department_id=d1.id, is_active=True, contact_id=contact1.id),
+        User(username="tongcontact", password="123456", display_name="童主管（企业联系人）",
+             role="company", department_id=d1.id, is_active=True, contact_id=contact2.id),
+    ])
+
+    # --------------------------------------------------------------- approved internships
+    positions = [
+        (comp1, contact1, "数据分析助理", "在岗导师·魏工", "103-1001",
+         "按批准清单做数据清洗与报表\n参加每周组会"),
+        (comp1, contact1, "前端开发助理", "在岗导师·魏工", "103-1001",
+         "在导师指导下维护内部页面\n编写接口联调用例"),
+        (comp2, contact2, "人文活动策划助理", "在岗导师·何老师", "104-2002",
+         "协助策划社区阅读活动\n整理活动归档材料"),
+        (comp1, contact1, "测试工程助理", "在岗导师·魏工", "103-1001",
+         "执行回归测试并记录缺陷\n不得独立变更生产配置"),
+        (comp2, contact2, "新媒体运营助理", "在岗导师·何老师", "104-2002",
+         "按批准选题撰写推文\n校对发布内容"),
+        (comp1, contact1, "算法工程助理", "在岗导师·邵工", "103-1003",
+         "在导师监督下做模型评测\n原始数据不得外发"),
+    ]
+    for idx, student in enumerate(students):
+        comp, contact, title, mentor, mentor_phone, tasks = positions[idx]
+        db.add(InternshipApproval(
+            student_id=student.id, company_id=comp.id, contact_id=contact.id,
+            fixed_counselor_id=counselor_a.id, position_title=title,
+            mentor_name=mentor, mentor_contact=mentor_phone,
+            start_day=0, end_day=60, allowed_tasks=tasks,
+            status="approved", created_day=0,
+            note="学院批准的实习条件：岗位、联系人、在岗导师、期间与允许任务",
+        ))

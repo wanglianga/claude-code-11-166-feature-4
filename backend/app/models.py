@@ -55,11 +55,18 @@ class User(Base):
     password: Mapped[str] = mapped_column(String(120))  # local demo accounts, plaintext by design
     display_name: Mapped[str] = mapped_column(String(120))
     role: Mapped[str] = mapped_column(String(40))
+    # Local accounts can be deactivated (counselor loses qualification, company
+    # contact replaced). A deactivated account can never close a pending case.
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"))
-    # For reviewers: which requirement tree node they are responsible for
+    # For reviewers: which requirement tree node they own
     reviewer_node_id: Mapped[int | None] = mapped_column(ForeignKey("requirement_nodes.id"))
     # For students: which program version applies
     program_id: Mapped[int | None] = mapped_column(ForeignKey("programs.id"))
+    # For company-role accounts: which company contact this login belongs to.
+    contact_id: Mapped[int | None] = mapped_column(
+        ForeignKey("intern_company_contacts.id")
+    )
 
     department: Mapped[Department | None] = relationship()
 
@@ -371,3 +378,327 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String(80))
     detail: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+# =========================================================================== #
+# Internship intake & risk intervention
+#
+# The college keeps the *approved* practice conditions (student, post, company
+# contact, on-site mentor, period, allowed tasks). Students file structured
+# weekly reports plus notes that are PRIVATE to the college. Companies only
+# verify the task facts they are authorised to see and can never read a
+# student's private notes. Counselors run an accountable intake -> verify ->
+# negotiate -> review -> handover/escalation -> close loop driven by a simulated
+# clock, so waiting / first-response / labour minutes are measured, never
+# prefilled.
+# ===========================================================================
+class Company(Base):
+    """A fictional company offering practice posts."""
+
+    __tablename__ = "intern_companies"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(30), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class CompanyContact(Base):
+    """A company-side contact. Replacing a contact deactivates the old one; the
+    old contact never keeps visibility into student private attachments."""
+
+    __tablename__ = "intern_company_contacts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("intern_companies.id"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    phone: Mapped[str] = mapped_column(String(40))  # fictional local number
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_day: Mapped[int] = mapped_column(Integer, default=0)
+    replaced_day: Mapped[int | None] = mapped_column(Integer)
+    note: Mapped[str | None] = mapped_column(String(200))
+
+
+class InternshipApproval(Base):
+    """The college-approved practice conditions for one student. This is the
+    baseline the counselor compares the reported reality against."""
+
+    __tablename__ = "intern_approvals"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("intern_companies.id"))
+    contact_id: Mapped[int] = mapped_column(ForeignKey("intern_company_contacts.id"))
+    # Fixed (default) counselor for this student under the fixed-responsibility
+    # organisation. Duty-pool mode ignores assignment and uses claims instead.
+    fixed_counselor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    position_title: Mapped[str] = mapped_column(String(160))
+    mentor_name: Mapped[str] = mapped_column(String(80))   # on-site mentor
+    mentor_contact: Mapped[str] = mapped_column(String(40))
+    start_day: Mapped[int] = mapped_column(Integer)
+    end_day: Mapped[int] = mapped_column(Integer)
+    allowed_tasks: Mapped[str] = mapped_column(Text)       # one task per line
+    status: Mapped[str] = mapped_column(String(20), default="approved")  # approved / withdrawn
+    created_day: Mapped[int] = mapped_column(Integer, default=0)
+    note: Mapped[str | None] = mapped_column(String(300))
+
+
+class CounselorQualification(Base):
+    """Whether a counselor is qualified to take intervention cases. A
+    disqualified counselor cannot own new cases and must hand over open ones;
+    deactivation never auto-closes their pending work."""
+
+    __tablename__ = "intern_counselor_qualifications"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    counselor_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True, index=True)
+    is_qualified: Mapped[bool] = mapped_column(Boolean, default=True)
+    qualified_from_minute: Mapped[int] = mapped_column(Integer, default=0)
+    disqualified_minute: Mapped[int | None] = mapped_column(Integer)
+    note: Mapped[str | None] = mapped_column(String(300))
+
+
+class CaseAccessGrant(Base):
+    """Per-case authorisation to read the case's necessary materials. Access is
+    granted case by case — the system never opens a whole student record to
+    make the duty pool convenient."""
+
+    __tablename__ = "intern_case_access_grants"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("intern_events.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    granted_minute: Mapped[int] = mapped_column(Integer, default=0)
+    granted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    revoked_minute: Mapped[int | None] = mapped_column(Integer)
+
+    __table_args__ = (
+        UniqueConstraint("event_id", "user_id", name="uq_case_access"),
+    )
+
+
+class InterventionEvent(Base):
+    """One risk-intervention case. Ownership is explicit and continuous:
+    fixed mode -> the student's fixed counselor; pool mode -> the counselor
+    whose claim wins. A case is never left in an unowned list after touching."""
+
+    __tablename__ = "intern_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("intern_companies.id"))
+    approval_id: Mapped[int] = mapped_column(ForeignKey("intern_approvals.id"))
+    title: Mapped[str] = mapped_column(String(200))
+    # normal / serious
+    severity: Mapped[str] = mapped_column(String(20), default="normal")
+    # task_change / no_mentor / stopwork / coordination / other
+    risk_category: Mapped[str] = mapped_column(String(30), default="other")
+    # open / verifying / negotiating / monitoring / escalated /
+    # awaiting_confirmation / closed / reopened
+    status: Mapped[str] = mapped_column(String(30), default="open", index=True)
+    responsibility_mode: Mapped[str] = mapped_column(String(20))  # fixed / pool
+    current_owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
+    created_minute: Mapped[int] = mapped_column(Integer, default=0)
+    first_response_minute: Mapped[int | None] = mapped_column(Integer)
+    closed_minute: Mapped[int | None] = mapped_column(Integer)
+    close_note: Mapped[str | None] = mapped_column(Text)
+    # Set when merged into another event (the surviving event keeps its own id).
+    merged_into_id: Mapped[int | None] = mapped_column(ForeignKey("intern_events.id"))
+    # Set on a follow-up event opened after the original was already closed.
+    reopened_from_id: Mapped[int | None] = mapped_column(ForeignKey("intern_events.id"))
+    escalated: Mapped[bool] = mapped_column(Boolean, default=False)
+    # none / pending / accepted — the college desk's current acceptance state.
+    transfer_status: Mapped[str] = mapped_column(String(20), default="none")
+    latest_review_minute: Mapped[int | None] = mapped_column(Integer)
+
+
+class WeeklyReport(Base):
+    """A structured weekly report. It may open a new event or be attached to an
+    existing one. Withdrawal keeps the report row and never erases measures the
+    college already took."""
+
+    __tablename__ = "intern_weekly_reports"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    event_id: Mapped[int | None] = mapped_column(ForeignKey("intern_events.id"), index=True)
+    week_no: Mapped[int] = mapped_column(Integer, default=1)
+    filed_minute: Mapped[int] = mapped_column(Integer, default=0)
+    summary: Mapped[str] = mapped_column(String(300))  # e.g. 本周正常
+    task_change: Mapped[bool] = mapped_column(Boolean, default=False)
+    no_mentor: Mapped[bool] = mapped_column(Boolean, default=False)
+    stopwork: Mapped[bool] = mapped_column(Boolean, default=False)
+    need_coordination: Mapped[bool] = mapped_column(Boolean, default=False)
+    reported_task_text: Mapped[str | None] = mapped_column(Text)
+    # submitted / withdrawn
+    status: Mapped[str] = mapped_column(String(20), default="submitted")
+    withdrawn_minute: Mapped[int | None] = mapped_column(Integer)
+    withdraw_reason: Mapped[str | None] = mapped_column(String(300))
+
+
+class ReportAttachment(Base):
+    """Evidence attached to a weekly report.
+
+    visibility:
+      - college_private: only the student + authorised college staff. The
+        company can never read it.
+      - company_visible: a task fact the company is allowed to verify.
+    """
+
+    __tablename__ = "intern_report_attachments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("intern_weekly_reports.id"), index=True)
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    visibility: Mapped[str] = mapped_column(String(20))  # college_private / company_visible
+    title: Mapped[str] = mapped_column(String(200))
+    content: Mapped[str] = mapped_column(Text)
+    filed_minute: Mapped[int] = mapped_column(Integer, default=0)
+    # text note in this demo; filename slot kept for completeness
+    attachment_type: Mapped[str] = mapped_column(String(20), default="text")
+
+    __table_args__ = (
+        CheckConstraint(
+            "visibility in ('college_private','company_visible')",
+            name="ck_attachment_visibility",
+        ),
+    )
+
+
+class InterventionRecord(Base):
+    """The truthful business timeline of a case: who did what, at which
+    simulated minute, under which ownership. Reconstructable after the fact."""
+
+    __tablename__ = "intern_records"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("intern_events.id"), index=True)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    minute: Mapped[int] = mapped_column(Integer, default=0)
+    # report / claim / contact / verify / negotiate / measure / review /
+    # handover / handover_accept / handover_reject / escalate / transfer_accept /
+    # confirm_request / student_confirm / student_reject / close / reopen /
+    # merge / withdraw / company_fact / credit_hint / credit_review
+    kind: Mapped[str] = mapped_column(String(40))
+    detail: Mapped[str] = mapped_column(Text)
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
+
+class Handover(Base):
+    """A responsibility handover. It lists measures already taken, facts still
+    unverified and the next review point. Until the receiver accepts, the old
+    owner remains accountable; the case is never bounced to an unowned list."""
+
+    __tablename__ = "intern_handovers"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("intern_events.id"), index=True)
+    from_counselor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    to_counselor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    # pending / accepted / rejected / cancelled
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    created_minute: Mapped[int] = mapped_column(Integer)
+    accepted_minute: Mapped[int | None] = mapped_column(Integer)
+    reason: Mapped[str] = mapped_column(String(300))  # e.g. 请假 / 失去资格
+    measures_done: Mapped[str] = mapped_column(Text)
+    unverified_facts: Mapped[str] = mapped_column(Text)
+    next_review_point: Mapped[str] = mapped_column(String(300))
+
+
+class Escalation(Base):
+    """Predefined college handling flow for serious risk. An automatic receipt
+    only means 'received'; it is never treated as the problem being solved."""
+
+    __tablename__ = "intern_escalations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("intern_events.id"), index=True)
+    created_minute: Mapped[int] = mapped_column(Integer)
+    reason: Mapped[str] = mapped_column(Text)
+    target_desk: Mapped[str] = mapped_column(String(120))
+    # received / processing / resolved
+    status: Mapped[str] = mapped_column(String(20), default="received")
+    accepted_minute: Mapped[int | None] = mapped_column(Integer)
+    handler_note: Mapped[str | None] = mapped_column(Text)
+
+
+class WorkSession(Base):
+    """Simulated-clock labour actually spent on a case. Pool mode adds a
+    background-reading session before handling; fixed mode does not. Metrics are
+    derived from these rows, never assumed."""
+
+    __tablename__ = "intern_work_sessions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("intern_events.id"), index=True)
+    counselor_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # read_background / handle
+    start_minute: Mapped[int] = mapped_column(Integer)
+    end_minute: Mapped[int] = mapped_column(Integer)
+    minutes: Mapped[int] = mapped_column(Integer)
+    note: Mapped[str | None] = mapped_column(String(200))
+
+
+class StudentConfirmation(Base):
+    """Closing requires the student's confirmation of the verifiable measures.
+    No reply stays pending; a rejected solution records the disagreement and the
+    case keeps being coordinated."""
+
+    __tablename__ = "intern_student_confirmations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("intern_events.id"), index=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    requested_minute: Mapped[int] = mapped_column(Integer)
+    # pending / confirmed / rejected
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    measure_summary: Mapped[str] = mapped_column(Text)
+    response_minute: Mapped[int | None] = mapped_column(Integer)
+    student_note: Mapped[str | None] = mapped_column(Text)
+
+
+class CreditReviewHint(Base):
+    """When a substantive task change may affect a main-task pre-review, the
+    system only raises a concrete hint for a course/practice item. The college
+    separately reviews real outcomes; no credit is deducted automatically and a
+    complainant is never marked as failing. Historical formal pre-reviews stand."""
+
+    __tablename__ = "intern_credit_hints"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("intern_events.id"), index=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    item_code: Mapped[str] = mapped_column(String(40))
+    reason: Mapped[str] = mapped_column(String(300))
+    created_minute: Mapped[int] = mapped_column(Integer)
+    # pending / college_reviewed
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    review_note: Mapped[str | None] = mapped_column(String(300))
+
+
+class CompanyFactVerification(Base):
+    """A company-side, contact-scoped statement about an allowed task fact. It
+    cannot confirm on the student's behalf that practice conditions are
+    restored, and it never references private attachments."""
+
+    __tablename__ = "intern_company_facts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("intern_events.id"), index=True)
+    contact_id: Mapped[int] = mapped_column(ForeignKey("intern_company_contacts.id"))
+    company_id: Mapped[int] = mapped_column(ForeignKey("intern_companies.id"))
+    minute: Mapped[int] = mapped_column(Integer)
+    task_fact: Mapped[str] = mapped_column(String(300))
+    claim: Mapped[str] = mapped_column(String(300))  # e.g. 企业称问题已解决
+    acknowledged: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class Setting(Base):
+    """Key/value runtime settings (simulated clock, responsibility organisation,
+    SLA). Stored so the clock advances persistently across requests."""
+
+    __tablename__ = "intern_settings"
+
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)
+    value: Mapped[str] = mapped_column(String(300))

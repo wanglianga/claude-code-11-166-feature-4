@@ -37,6 +37,15 @@ def auth(client):
         "elec_reviewer": login(client, "wuxx"),
         "sub_reviewer": login(client, "sunqt"),
         "registrar": login(client, "zhengjw"),
+        # internship module
+        "counselor_a": login(client, "counselor_a"),
+        "counselor_b": login(client, "counselor_b"),
+        "qi": login(client, "qicontact"),
+        "tong": login(client, "tongcontact"),
+        "hanmei": login(client, "hanmei"),
+        "luoyan": login(client, "luoyan"),
+        "shenbo": login(client, "shenbo"),
+        "tangyue": login(client, "tangyue"),
     }
 
 
@@ -45,3 +54,24 @@ def ids(client) -> dict:
     users = client.get("/api/users", headers=login(client, "sudao")).json()
     out = {u["username"]: u["id"] for u in users}
     return out
+
+
+INTERNSHIP_STUDENTS = ["linxiao", "wangmian", "hanmei", "luoyan", "shenbo", "tangyue"]
+
+
+@pytest.fixture(scope="session")
+def intern_ids(ids) -> dict:
+    return {name: ids[name] for name in INTERNSHIP_STUDENTS}
+
+
+def file_report(client, headers, payload):
+    return client.post("/api/internship/reports", headers=headers, json=payload)
+
+
+def advance(client, headers, minutes):
+    return client.post("/api/internship/clock/advance", headers=headers,
+                       json={"minutes": minutes})
+
+
+def set_mode(client, headers, mode):
+    return client.post("/api/internship/mode", headers=headers, json={"mode": mode})

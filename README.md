@@ -1,6 +1,11 @@
-# 高校履修与毕业预审应用（候选路线认可协议）
+# 高校履查毕业预审 + 实习接报与风险干预应用
 
-面向高校的履修管理与毕业预审演示系统。**全栈应用**：React + TypeScript 前端，FastAPI + SQLAlchemy + SQLite 后端，全部使用虚构院系与本地账号，不接真实学籍系统。
+面向高校的履修管理、毕业预审与实习风险干预演示系统。**全栈应用**：React + TypeScript 前端，FastAPI + SQLAlchemy + SQLite 后端，全部使用虚构院系、岗位与本地账号，不接真实学籍系统，也不办理真实人身紧急事件。
+
+系统包含两个相互独立又共享账号/时间线基础设施的业务模块：
+
+1. **履修与毕业预审（候选路线认可协议）**——原有模块，见下文第一~三、七节。
+2. **实习接报与风险干预**——本批新增：学院保存批准的实习条件，学生提交结构化周报与对学院私密说明，企业只能核实获准查看的任务事实，辅导员在模拟时钟下完成接报→核实→协商→复查→转交/交接→学生确认→结案的可追责闭环。
 
 ## 一、认可协议选择（平台只实现这一种，且全流程贯通）
 
@@ -31,19 +36,24 @@
 ├── backend/                FastAPI + SQLite
 │   ├── app/
 │   │   ├── main.py         应用入口（启动自动建表+种子）
-│   │   ├── models.py       ORM 模型
-│   │   ├── schemas.py      Pydantic 模型
-│   │   ├── auth.py         本地令牌认证
+│   │   ├── models.py       ORM 模型（履修 + 实习接报 16 张 intern_* 表）
+│   │   ├── schemas.py      履修模块 Pydantic 模型
+│   │   ├── schemas_internship.py  实习模块入参模型
+│   │   ├── auth.py         本地令牌认证（停用账号拒绝登录）
 │   │   ├── workflow.py     候选/认可/整审/更正工作流
-│   │   ├── seed.py         虚构院系、账号、方案、成绩种子
-│   │   ├── services/rules.py  规则引擎（半学分、有效通过、树求值、整份组合校验）
-│   │   └── routers/        auth/catalog/students/review/registrar/common 路由
-│   ├── tests/              21 个 pytest 场景测试
-│   ├── scripts/smoke_e2e.py  真实 HTTP 端到端冒烟脚本
+│   │   ├── seed.py         虚构院系、账号、方案、成绩 + 实习岗位/联系人/资格种子
+│   │   ├── services/rules.py        规则引擎（半学分、有效通过、树求值、整份组合校验）
+│   │   ├── services/clock.py        模拟时钟与责任模式/SLA 设置
+│   │   ├── services/intervention.py 实习接报、认领、交接、转交、确认结案、可见性与指标
+│   │   └── routers/        auth/catalog/students/review/registrar/common/internship 路由
+│   ├── tests/              47 个 pytest 场景测试（test_01~05 履修，test_06~09 实习）
+│   ├── scripts/smoke_e2e.py          履修模块真实 HTTP 冒烟
+│   ├── scripts/smoke_internship.py   实习模块真实 HTTP 冒烟
 │   ├── requirements.txt
 │   └── Dockerfile
 ├── frontend/               React + TypeScript + Vite
-│   ├── src/pages/          登录、学生课单与候选、方案维护、分要求审查、教务整审、办理记录
+│   ├── src/pages/          履修各页 + 实习学生/辅导员/学院/企业四个页面
+│   ├── src/internHelpers.tsx、InternEventTimeline.tsx  实习共享徽章与事件时间线
 │   ├── Dockerfile + nginx.conf
 │   └── package.json
 ├── docker-compose.yml      一键启动 backend + frontend
@@ -83,16 +93,28 @@ cd frontend
 
 ## 五、演示账号（密码均为 `123456`，全部为虚构本地账号）
 
+履修/预审模块：
+
 | 账号 | 岗位 | 用途 |
 | --- | --- | --- |
-| `linxiao` | 学生林晓 | X/Y/Z 第 0–3 日主场景 |
-| `wangmian` | 学生王勉 | 半学分、重修、同名异课号、替代/免修边界案例 |
-| `sudao` | 苏辅导员 | 代学生调整归类、代提异议 |
-| `chenadmin` | 学院管理员 | 课程目录、要求树、成绩事实、替代、免修维护 |
+| `linxiao` | 学生林晓 | X/Y/Z 第 0–3 日主场景；也是 6 名实习学生之一 |
+| `wangmian` | 学生王勉 | 半学分、重修、同名异课号、替代/免修边界案例；实习学生 |
+| `sudao` | 苏辅导员 | 代学生调整归类、代提异议（**无实习干预资格**） |
+| `chenadmin` | 学院管理员 | 课程目录、要求树、成绩事实、替代、免修；**实习处置台** |
 | `zhoufj` | 周老师 | 基础要求审核员（FOUNDATION 子树） |
 | `wuxx` | 吴老师 | 选修要求审核员（ELECTIVE 子树） |
 | `sunqt` | 孙老师 | 子组要求审核员（AT_LEAST 子树） |
 | `zhengjw` | 郑老师 | 教务处：整份正式预审、异议答复、更正待办 |
+
+实习接报与风险干预模块（6 名实习学生的固定导师**都是辅导员 A**）：
+
+| 账号 | 岗位 | 用途 |
+| --- | --- | --- |
+| `counselor_a` | 辅导员 A（安岚） | 6 名学生固定导师；固定模式下串行办理，值班池可认领 |
+| `counselor_b` | 辅导员 B（柏舟） | 第二名合格辅导员；值班池认领、交接接收、协作 |
+| `hanmei` / `luoyan` / `shenbo` / `tangyue` | 实习学生 3–6 | 与 linxiao、wangmian 合计 6 名，各有一个学院批准岗位 |
+| `qicontact` | 企业联系人祁经理 | 仅核实企业 1 的公开任务事实，看不到任何私密说明 |
+| `tongcontact` | 企业联系人童主管 | 企业 2 联系人（shenbo、tangyue 在企业 2） |
 
 ## 六、验证方式
 
@@ -100,13 +122,16 @@ cd frontend
 
 ```bash
 cd backend
-../.venv/bin/python -m pytest tests -q          # 21 passed
-../.venv/bin/python scripts/smoke_e2e.py        # 真实 HTTP 端到端，SMOKE E2E OK
+../.venv/bin/python -m pytest tests -q          # 47 passed
+../.venv/bin/python scripts/smoke_e2e.py        # 履修模块真实 HTTP 端到端，SMOKE E2E OK
+../.venv/bin/python scripts/smoke_internship.py # 实习模块真实 HTTP 端到端，INTERNSHIP SMOKE E2E OK
 cd ../frontend && /opt/node-22/bin/npx tsc -b   # 类型检查 0 错误
 /opt/node-22/bin/npm run build                  # 生产构建成功
 ```
 
-测试覆盖：四态成绩与半学分、重修一次有效通过、同名异课号不等价、受控树（all/at_least/credits/leaf）、免修不增学分、替代的本生范围与撤回、X/Y/Z 完整时序、双岗同时占 X 拦截、在修 Z 不计分、两认可单不能凑 6 学分、成绩更正后已发预审保原分配+开待办、异议答复、真实办理时间线。
+履修模块测试覆盖：四态成绩与半学分、重修一次有效通过、同名异课号不等价、受控树（all/at_least/credits/leaf）、免修不增学分、替代的本生范围与撤回、X/Y/Z 完整时序、双岗同时占 X 拦截、在修 Z 不计分、两认可单不能凑 6 学分、成绩更正后已发预审保原分配+开待办、异议答复、真实办理时间线。
+
+实习模块测试覆盖（`test_06`~`test_09`，共 24 个）：结构化周报“本周正常”不抵消无人指导/停工标记、学院私密 vs 企业可见附件的硬隔离、跨企业/跨学生越权被拒、企业说法不能代学生确认；**6 案双模式 90 分钟仿真**（固定模式末件 60/总人工 60，值班池末件 45/总人工 90、首件 15，均在 SLA 内）；重复认领 409 互斥与授权协作、交接待接收前旧责任可追、拒收不扔回无人列表、导师失格不自动结案与学院强制改派、学生确认门禁（不回复保待确认、拒绝记分歧继续协调）、结案后再发生立后续事件、同一停工合并与跨学生禁止误并、撤回不抹措施、任务变化只生学分待核提示不扣分、严重风险转交的受理状态机、企业换联系人即时收权。
 
 ### 2. 手工演示剧本（页面操作，对照题目要求）
 
@@ -125,13 +150,61 @@ cd ../frontend && /opt/node-22/bin/npx tsc -b   # 类型检查 0 错误
 - 学院页在新整审同刻撤回 S401 的替代：再次整审时 S401 不再被基础叶子接受，提示具体叶子与课号。
 - 对 GROUP_A_LEAF 批准免修：树中该叶子显示满足但学分为 0（免修不增学分）。
 
-## 七、API 摘要
+## 七、实习接报与风险干预模块
+
+### 1. 责任组织：平台同时实现两种，可在处置台切换
+
+题目允许“固定导师”或“值班池”两种责任组织，本平台**两种都实现**，由学院在“实习处置台”一键切换；切换只影响此后**新事件**的初始责任，既有事件的责任与已记录人工不变。
+
+- **固定导师（默认）**：立案即分派给学生的固定辅导员（6 名学生都是 A）。熟悉既往情况、学生知道找谁；固定导师请假/失格时，仍须发起**有接收人**的交接，接收确认前旧责任可追；若责任人账号已停用无法自助交接，由学院管理员“强制改派”，同样留痕且不自动结案。
+- **值班池**：立案进入待认领池，合格辅导员逐案认领，**两人同时认领只有一人取得责任（HTTP 409 互斥）**，落选者须经责任人明确授权才能协作；一经认领即负责到办结或正式交接，不能处理一次就扔回无人列表。访问权按案授予（A、B 都能看到这六件的必要资料），但**绝不公开整个学生档案**。
+
+### 2. 模拟时钟与 90 分钟目标（不预填结论）
+
+所有动作都打“模拟分钟”时间戳，时钟只能由学院向前推进（`/api/internship/clock/advance`），等待、首次处理时间、人工占用均由真实记录的工时行（`WorkSession`）事后统计，绝不为了“效率”少看背景或省掉核实。
+
+样例（6 名学生第 0 分钟同时报 6 件独立普通事项，A/B 都合格、都从 0 分钟可工作，每件办理 10 分钟、值班池每件另读背景 5 分钟，SLA 90 分钟）：
+
+| 组织 | 单件成本 | 末件首次处理 | 总人工 | 首件首次处理 | 是否达标 |
+| --- | --- | --- | --- | --- | --- |
+| 固定导师（A 串行 6 件） | 10 分钟 | 第 60 分钟 | 60 分钟 | 第 10 分钟 | 6/6 达标 |
+| 值班池（A/B 各 3 件并行） | 5 读背景 + 10 办理 | 第 45 分钟 | 90 分钟 | 第 15 分钟 | 6/6 达标 |
+
+两条路都能达成 90 分钟目标，改变的是**积压响应速度**与**背景交接成本**：值班池末件更早清掉（45 vs 60），但每件多付 5 分钟读背景、总人工更高（90 vs 60）。该仿真由 `tests/test_07_simulation.py` 在独立库中确定性复现。
+
+### 3. 关键业务规则
+
+- **接报不等于问题解决**：学生写“本周正常”不抵消其同时勾选的无人指导/停工等结构化标记；企业称“已解决”只是一条企业核实事实，**不能代学生确认**实践条件已恢复。
+- **私密硬隔离**：附件分 `college_private`（仅学生本人 + 获该案授权的学院人员）与 `company_visible`（企业可核实的任务事实）。企业接口投影里根本不返回私密字段；企业联系人被更换后，旧联系人账号立即停用、失去全部访问与提交权限。
+- **完整闭环一项不少**：接报 → 联系 → 对照原批准核实 → 协商措施（含负责人、下一复查点）→ 复查 → （严重风险）转交/（请假失格）交接 → 请学生确认 → 结案。
+- **严重风险**：按预置学院处置流程转交给“学院学生风险处置专班（虚构）”，自动回执状态为“已收件”，明确不等于解决；须专班“正式受理”后状态才变更，且未受理前不能结案。本题为虚构模拟，不办理真实人身紧急事件。
+- **交接**：必须列明已办措施、未核事实、下一复查点；接收人确认前旧责任人仍可追，拒收则案件留在旧责任人名下，绝不回到无人负责列表。
+- **合并**：同一学生两份周报指向同一次停工可并入同一事件，但**原报告、私密范围、各自提出的事项全部保留**；不同学生即使关键词相同也禁止合并。
+- **结案门禁**：须有可核措施并取得**学生本人确认**；学生不回复保持“待确认”不能结案；拒绝解决方案则记录分歧、回到协商继续协调。撤回某份周报不抹除已采取措施与其他仍需处置的事实。
+- **结案后再发生**：同一问题在结案后再次出现，自动新建“后续事件”并回链原事件，原记录保留。
+- **学分保护**：任务实质变化可能影响主任务预审时，只生成针对具体课程/实践项的“待核提示”，由学院另审真实成果；**不自动扣学分、不把投诉者判未通过、不覆盖历史正式预审**。
+- **导师失格**：取消资格即停用账号，其在办案件不会被标记完成，只能经交接或学院强制改派转移给合格辅导员。
+
+### 4. 页面与手工演示剧本
+
+- 学生端“实习周报与私密接报”：查看学院批准条件（岗位/联系人/在岗导师/期间/允许任务），提交带结构化标记与两类附件的周报、撤回周报、答复学院的措施确认。
+- 辅导员端“实习责任待办与干预”：看待办/可认领/待接收交接，认领（池模式）、联系、核实、措施、复查、转交、合并、发起交接、请确认、结案，并查看每案等待/首处/人工指标。
+- 学院端“实习处置台”：推进模拟时钟、切换固定/值班池、受理严重转交、另审学分提示、更换企业联系人、管理辅导员资格、强制改派、查看全部事件完整记录。
+- 企业端“企业任务事实核实”：只看本企业公开事实、提交企业说法（明确提示不构成学生确认）。
+
+推荐演示顺序（与 `smoke_internship.py` 一致）：tangyue 提交含私密+公开附件的停工周报 → qicontact 仅见公开事实并称“已解决” → counselor_a 联系/核实（记录企业说法与报告相反）/措施/复查 → 未确认时结案被拒 → 学生确认后结案；切到值班池让 A、B 重复认领同一案观察 409；再报一起严重风险，由 chenadmin 受理转交。
+
+## 八、API 摘要
 
 - `POST /api/auth/login` 本地账号登录，返回令牌；其余接口均需 `Authorization: Bearer <token>`。
 - 课程/方案：`/api/courses`、`/api/programs/{id}/tree`、`/api/programs/{id}/nodes`
 - 学生事实：`/api/students/{id}/grades|substitutions|exemptions|candidates|candidate-stages|audit-state|objections`
 - 审核：`/api/review/pending-candidates|decide|approvals|approvals/withdraw`
 - 教务：`/api/registrar/formal-reviews|correction-todos|objections`
+- 实习接报：`/api/internship/reports|my-reports|reports/{id}/withdraw|confirmations/{id}/respond`
+- 实习事件与办理：`/api/internship/events|events/{id}|todos|events/{id}/claim|contact|verify|measure|review|escalate|request-confirmation|close|collaborator`、`/api/internship/handovers`、`/api/internship/merge`
+- 实习企业视图：`/api/internship/company/events/{id}/facts`
+- 实习学院处置：`/api/internship/clock/advance|mode|metrics|escalations|credit-hints|admin/contacts/replace|admin/qualification|admin/reassign`
 - 时间线：`/api/audit-logs`
 
 完整接口与字段以运行后的 `http://localhost:8000/docs`（Swagger UI）为准。

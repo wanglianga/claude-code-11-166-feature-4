@@ -6,6 +6,10 @@ import StudentPage from './pages/StudentPage'
 import ReviewPage from './pages/ReviewPage'
 import RegistrarPage from './pages/RegistrarPage'
 import AuditPage from './pages/AuditPage'
+import InternStudentPage from './pages/InternStudentPage'
+import InternCounselorPage from './pages/InternCounselorPage'
+import InternAdminPage from './pages/InternAdminPage'
+import InternCompanyPage from './pages/InternCompanyPage'
 import type { Role } from './types'
 
 const NAV: { key: string; label: string; roles: Role[] }[] = [
@@ -13,6 +17,10 @@ const NAV: { key: string; label: string; roles: Role[] }[] = [
   { key: 'program', label: '培养方案与事实维护', roles: ['college_admin'] },
   { key: 'review', label: '分要求审查与课程承诺', roles: ['requirement_reviewer'] },
   { key: 'registrar', label: '正式整审与异议更正', roles: ['registrar'] },
+  { key: 'intern-student', label: '实习周报与私密接报', roles: ['student'] },
+  { key: 'intern-counselor', label: '实习责任待办与干预', roles: ['counselor'] },
+  { key: 'intern-admin', label: '实习处置台（时钟/转交/资格）', roles: ['college_admin'] },
+  { key: 'intern-company', label: '企业任务事实核实', roles: ['company'] },
   { key: 'audit', label: '办理记录（时间线）', roles: ['student', 'counselor', 'college_admin', 'requirement_reviewer', 'registrar'] },
 ]
 
@@ -27,6 +35,7 @@ function Shell() {
     college_admin: '学院管理员',
     requirement_reviewer: '分要求审核员',
     registrar: '教务',
+    company: '企业联系人',
   }
   return (
     <div className="layout">
@@ -55,6 +64,10 @@ function Shell() {
           <Route path="/program" element={<ProgramPage />} />
           <Route path="/review" element={<ReviewPage />} />
           <Route path="/registrar" element={<RegistrarPage />} />
+          <Route path="/intern-student" element={<InternStudentPage />} />
+          <Route path="/intern-counselor" element={<InternCounselorPage />} />
+          <Route path="/intern-admin" element={<InternAdminPage />} />
+          <Route path="/intern-company" element={<InternCompanyPage />} />
           <Route path="/audit" element={<AuditPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
